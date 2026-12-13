@@ -798,7 +798,7 @@
     if (!map.getLayer("layer-labels-tier2")) return;
     const expr = state.forceSecondaryLabels
       ? ["*", ["get", "alpha"], 0.94]
-      : ["*", ["get", "alpha"], ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, 0.94]];
+      : ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, ["*", ["get", "alpha"], 0.94]];
     map.setPaintProperty("layer-labels-tier2", "icon-opacity", expr);
   }
 
@@ -983,7 +983,7 @@
         "icon-ignore-placement": true
       },
       paint: {
-        "icon-opacity": ["*", ["get", "alpha"], ["interpolate", ["linear"], ["zoom"], 3.9, 0, 4.4, 1]]
+        "icon-opacity": ["interpolate", ["linear"], ["zoom"], 3.9, 0, 4.4, ["get", "alpha"]]
       }
     });
 
@@ -1085,7 +1085,7 @@
         "icon-ignore-placement": true
       },
       paint: {
-        "icon-opacity": ["*", ["get", "alpha"], ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, 0.94]]
+        "icon-opacity": ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, ["*", ["get", "alpha"], 0.94]]
       }
     });
 
