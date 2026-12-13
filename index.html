@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Syriac East — Historical Atlas of Aramaic &amp; the Church of the East</title>
+
+  <!-- MapLibre GL JS 4.7.1 (with jsDelivr fallback) -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css';"
+  />
+  <!-- Classical Editorial Serif + Clean Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <main class="atlas-canvas">
+    <!-- Full-bleed WebGL Map -->
+    <div id="map"></div>
+
+    <!-- Lightweight Hover Tooltip -->
+    <div id="hoverTip" class="atlas-hover-tip hidden"></div>
+
+    <!-- Top-Left Classical Cartouche -->
+    <header class="cartouche" id="cartouche">
+      <div class="cartouche-inner">
+        <div class="cartouche-kicker">HISTORICAL DIGITAL ATLAS &middot; 1 CE &ndash; 2010</div>
+        <h1 class="cartouche-title">The Syriac East</h1>
+        <p class="cartouche-subtitle">
+          Aramaic Contraction &amp; the Trans-Eurasian Spread of the Church of the East
+        </p>
+
+        <div class="cartouche-divider"></div>
+
+        <div class="era-caption">
+          <span class="era-caption-years" id="eraYears">1 CE – 2010</span>
+          <span class="era-caption-title" id="eraTitle">Two Millennia Across Eurasia</span>
+          <p class="era-caption-text" id="eraSummary"></p>
+        </div>
+
+        <div class="cartouche-toolbar">
+          <div class="dropdown-wrap">
+            <button id="btnRegions" class="tool-link" aria-expanded="false">
+              <span>Regions</span>
+              <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
+                <polyline points="2.5,4.2 6,7.8 9.5,4.2"></polyline>
+              </svg>
+            </button>
+            <div id="regionsMenu" class="popover-menu hidden"></div>
+          </div>
+
+          <span class="toolbar-sep">&middot;</span>
+
+          <div class="dropdown-wrap">
+            <button id="btnOptions" class="tool-link" aria-expanded="false">
+              <span>Map Options</span>
+            </button>
+            <div id="optionsPopover" class="popover-panel hidden">
+              <div class="pop-section">
+                <label class="pop-label" for="siteSearch">Locate a Site or Tribe</label>
+                <div class="search-wrap">
+                  <input id="siteSearch" type="text" autocomplete="off" placeholder="e.g. Samarkand, Xi'an, Kerait…" />
+                  <button id="btnClearSearch" class="clear-btn hidden" aria-label="Clear">&times;</button>
+                </div>
+                <ul id="searchResults" class="search-results hidden"></ul>
+              </div>
+
+              <div class="pop-section">
+                <div class="pop-label">Cartographic Base</div>
+                <label class="pop-option">
+                  <input type="radio" name="basemap" value="parchment" checked />
+                  <span>Parchment Relief (Recommended)</span>
+                </label>
+                <label class="pop-option">
+                  <input type="radio" name="basemap" value="physical" />
+                  <span>Natural Physical Relief</span>
+                </label>
+                <label class="pop-option">
+                  <input type="radio" name="basemap" value="ivory" />
+                  <span>Clean Ivory Base</span>
+                </label>
+              </div>
+
+              <div class="pop-section">
+                <label class="pop-option">
+                  <input type="checkbox" id="toggleModernBorders" />
+                  <span>Overlay Modern Borders &amp; Names</span>
+                </label>
+                <label class="pop-option">
+                  <input type="checkbox" id="toggleSecondaryLabels" />
+                  <span>Show All Secondary Labels</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <span class="toolbar-sep">&middot;</span>
+
+          <button id="btnCorrections" class="tool-link">Editorial Notes</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Bottom-Left Classical Interactive Legend -->
+    <aside class="legend-card" id="legendCard">
+      <div class="legend-header" id="legendHeader">
+        <span class="legend-title">Legend</span>
+        <span class="legend-hint">Click to toggle</span>
+        <button id="btnToggleLegend" class="legend-collapse-btn" aria-label="Toggle Legend">&minus;</button>
+      </div>
+      <div class="legend-body" id="legendBody">
+        <div class="legend-group" data-layer="aramaic" role="button" tabindex="0">
+          <div class="legend-group-name">Aramaic Language Sphere</div>
+          <div class="legend-items">
+            <div class="legend-item">
+              <span class="leg-swatch" style="background: rgba(198,132,124,0.42); border-color:#b56b62;"></span>
+              <span>ca. 1 CE</span>
+            </div>
+            <div class="legend-item">
+              <span class="leg-swatch" style="background: rgba(152,68,89,0.52); border-color:#873549;"></span>
+              <span>ca. 1000 CE</span>
+            </div>
+            <div class="legend-item">
+              <span class="leg-swatch" style="background: rgba(122,27,40,0.85); border-color:#691420;"></span>
+              <span>Modern enclaves (2010+)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="legend-group" data-layer="metropolitans" role="button" tabindex="0">
+          <div class="legend-group-name">Church of the East Sees</div>
+          <div class="legend-items">
+            <div class="legend-item">
+              <span class="leg-cross leg-cross-gold">&#10016;</span>
+              <span>Patriarchal Seat (Baghdad)</span>
+            </div>
+            <div class="legend-item">
+              <span class="leg-cross leg-cross-plum">&#10016;</span>
+              <span>Metropolitan Sees (ca. 800–1300)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="legend-group" data-layer="steppe" role="button" tabindex="0">
+          <div class="legend-group-name">Steppe Realms &amp; Tribes</div>
+          <div class="legend-items">
+            <div class="legend-item">
+              <span class="leg-swatch leg-soft" style="background: rgba(76,110,85,0.28); border-color:#4c6e55;"></span>
+              <span>Christian Steppe Tribes</span>
+            </div>
+            <div class="legend-item">
+              <span class="leg-swatch leg-dashed" style="background: rgba(74,108,115,0.22); border-color:#4a6c73;"></span>
+              <span>Kara Khitai (Multi-confessional)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="legend-group" data-layer="stThomas" role="button" tabindex="0">
+          <div class="legend-group-name">Indian Ocean Tradition</div>
+          <div class="legend-items">
+            <div class="legend-item">
+              <span class="leg-swatch" style="background: rgba(184,135,56,0.48); border-color:#a27125;"></span>
+              <span>St. Thomas Christians (Kerala)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="legend-group" data-layer="discoveries" role="button" tabindex="0">
+          <div class="legend-group-name">Epigraphy &amp; Archaeology</div>
+          <div class="legend-items">
+            <div class="legend-item">
+              <span class="leg-mark leg-square"></span>
+              <span>Steles &amp; Manuscripts</span>
+            </div>
+            <div class="legend-item">
+              <span class="leg-mark leg-diamond"></span>
+              <span>Graves &amp; Cross Relics</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="legend-group" data-layer="routes" role="button" tabindex="0">
+          <div class="legend-group-name">Transmission Corridors</div>
+          <div class="legend-items">
+            <div class="legend-item">
+              <span class="leg-line" style="border-color:#7a4e2d;"></span>
+              <span>Overland Silk Road</span>
+            </div>
+            <div class="legend-item">
+              <span class="leg-line leg-line-dashed" style="border-color:#44684d;"></span>
+              <span>Steppe Corridor</span>
+            </div>
+            <div class="legend-item">
+              <span class="leg-line leg-line-dotted" style="border-color:#335c75;"></span>
+              <span>Maritime Route</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Bottom-Center Minimal Historical Timeline -->
+    <nav class="timeline-bar" aria-label="Historical Timeline">
+      <button id="btnPlayTimeline" class="timeline-play" title="Play Historical Sequence" aria-label="Play Timeline">
+        <svg id="iconPlay" viewBox="0 0 16 16" width="11" height="11" fill="currentColor">
+          <polygon points="4,2.5 13.5,8 4,13.5"></polygon>
+        </svg>
+        <svg id="iconPause" class="hidden" viewBox="0 0 16 16" width="11" height="11" fill="currentColor">
+          <rect x="3.5" y="2.5" width="3" height="11"></rect>
+          <rect x="9.5" y="2.5" width="3" height="11"></rect>
+        </svg>
+      </button>
+      <div class="timeline-track" id="timelineTrack"></div>
+    </nav>
+
+    <!-- On-Demand Right Editorial Dossier Drawer -->
+    <aside class="dossier-drawer hidden" id="detailDrawer" aria-live="polite">
+      <div class="dossier-header">
+        <span class="dossier-kicker" id="drawerBadge">METROPOLITAN SEE</span>
+        <button id="btnCloseDrawer" class="close-x" aria-label="Close">&times;</button>
+      </div>
+      <div class="dossier-body">
+        <h2 class="dossier-title" id="drawerTitle"></h2>
+        <div class="dossier-meta" id="drawerMeta"></div>
+        <p class="dossier-desc" id="drawerDesc"></p>
+
+        <div class="dossier-note hidden" id="drawerCorrection">
+          <div class="dossier-note-heading">Cartographic Note</div>
+          <p id="drawerCorrectionText"></p>
+        </div>
+      </div>
+      <div class="dossier-footer">
+        <button id="btnZoomToFeature" class="ghost-btn">Focus on Map</button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Editorial & Cartographic Notes Modal -->
+  <div class="modal-backdrop hidden" id="correctionsModal" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div>
+          <div class="modal-kicker">CARTOGRAPHIC REVISION LOG</div>
+          <h2>Historical &amp; Geographic Improvements</h2>
+          <p>Key refinements over the reference Wikimedia map. Select any entry to inspect its location.</p>
+        </div>
+        <button id="btnCloseModal" class="close-x" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-list" id="correctionsList"></div>
+    </div>
+  </div>
+
+  <!-- Scripts (with automatic jsDelivr fallback if unpkg is unreachable) -->
+  <script src="data/map-data.js"></script>
+  <script>
+    (function loadAtlas() {
+      function bootApp() {
+        var s = document.createElement("script");
+        s.src = "js/app.js";
+        document.body.appendChild(s);
+      }
+      var primary = document.createElement("script");
+      primary.src = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js";
+      primary.onload = bootApp;
+      primary.onerror = function () {
+        var fallback = document.createElement("script");
+        fallback.src = "https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js";
+        fallback.onload = bootApp;
+        document.body.appendChild(fallback);
+      };
+      document.body.appendChild(primary);
+    })();
+  </script>
+</body>
+</html>
