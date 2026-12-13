@@ -173,20 +173,24 @@ body {
 }
 
 .era-caption-years {
-  display: inline-block;
+  display: block;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--crimson);
-  margin-right: 6px;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  margin-bottom: 2px;
 }
 
 .era-caption-title {
+  display: block;
   font-family: var(--font-serif);
   font-size: 14.5px;
   font-weight: 700;
   color: var(--ink);
+  line-height: 1.25;
 }
 
 .era-caption-text {
@@ -647,6 +651,7 @@ body {
   letter-spacing: 0.06em;
   color: var(--crimson);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }
 
 .scrubber-phase {
