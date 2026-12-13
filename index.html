@@ -207,9 +207,9 @@
       </div>
     </aside>
 
-    <!-- Bottom-Center Minimal Historical Timeline -->
+    <!-- Bottom-Center Continuous Historical Timeline -->
     <nav class="timeline-bar" aria-label="Historical Timeline">
-      <button id="btnPlayTimeline" class="timeline-play" title="Play Historical Sequence" aria-label="Play Timeline">
+      <button id="btnPlayTimeline" class="timeline-play" title="Play Continuous Timeline" aria-label="Play Timeline">
         <svg id="iconPlay" viewBox="0 0 16 16" width="11" height="11" fill="currentColor">
           <polygon points="4,2.5 13.5,8 4,13.5"></polygon>
         </svg>
@@ -218,7 +218,29 @@
           <rect x="9.5" y="2.5" width="3" height="11"></rect>
         </svg>
       </button>
-      <div class="timeline-track" id="timelineTrack"></div>
+
+      <button id="btnAllEras" class="all-eras-btn active" title="Show Combined Overview">All Eras</button>
+
+      <div class="scrubber-wrap">
+        <div class="scrubber-top">
+          <span class="scrubber-year" id="scrubberYear">All Eras (1 CE – 2010)</span>
+          <span class="scrubber-phase" id="scrubberPhase">Combined Overview</span>
+        </div>
+        <div class="scrubber-rail">
+          <div class="scrubber-fill" id="scrubberFill"></div>
+          <div class="scrubber-thumb" id="scrubberThumb"></div>
+          <input
+            id="timelineSlider"
+            type="range"
+            min="0"
+            max="1000"
+            step="1"
+            value="0"
+            aria-label="Timeline Year Scrubber"
+          />
+        </div>
+        <div class="timeline-ticks" id="timelineTicks"></div>
+      </div>
     </nav>
 
     <!-- On-Demand Right Editorial Dossier Drawer -->

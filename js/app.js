@@ -1,7 +1,8 @@
 /**
  * THE SYRIAC EAST — WebGL Historical Digital Atlas Engine (MapLibre GL JS)
- * Every basemap tile, territory polygon, Silk Road corridor, engraved symbol,
- * and serif label renders inside one unified GPU pipeline for silky, zero-drift linear zoom.
+ * Unified GPU pipeline with continuous 60fps chronological playback (1 CE – 2010):
+ * Silk Road corridors grow linearly from west to east while Aramaic spheres contract
+ * and sees/tribes emerge and fade smoothly according to historical chronology.
  */
 (function () {
   "use strict";
@@ -9,7 +10,9 @@
   const DATA = window.SYRIAC_ATLAS_DATA;
 
   const state = {
-    era: "all",
+    mode: "all", // "all" (static overview) | "chrono" (continuous year)
+    progress: 0, // [0, 1] along chronological track
+    year: 1,     // current year in chrono mode [1, 2010]
     activePreset: "eurasia",
     basemap: "parchment",
     showModernBorders: false,
@@ -23,10 +26,81 @@
       routes: true
     },
     selectedFeature: null,
-    playTimer: null
+    isPlaying: false,
+    playRafId: null,
+    tweenRafId: null,
+    lastFrameTime: 0
   };
 
-  // --- Geometry helpers ([lat, lng] -> GeoJSON [lng, lat] + Chaikin smoothing) ---
+  // Piecewise linear mapping between scrubber progress [0, 1] and historical years [1, 2010]
+  // Gives denser medieval eras (Tang & Mongol Peak) rich visual pacing
+  const TIME_KNOTS = [
+    { t: 0.0, y: 1 },
+    { t: 0.22, y: 500 },
+    { t: 0.52, y: 950 },
+    { t: 0.84, y: 1420 },
+    { t: 1.0, y: 2010 }
+  ];
+
+  const PLAY_DURATION_MS = 22000; // Full 1 CE -> 2010 cinematic sweep (~22s)
+
+  function progressToYear(t) {
+    const clamped = Math.max(0, Math.min(1, t));
+    for (let i = 0; i < TIME_KNOTS.length - 1; i++) {
+      const a = TIME_KNOTS[i];
+      const b = TIME_KNOTS[i + 1];
+      if (clamped <= b.t) {
+        const local = (clamped - a.t) / (b.t - a.t);
+        return a.y + local * (b.y - a.y);
+      }
+    }
+    return 2010;
+  }
+
+  function yearToProgress(y) {
+    const clamped = Math.max(1, Math.min(2010, y));
+    for (let i = 0; i < TIME_KNOTS.length - 1; i++) {
+      const a = TIME_KNOTS[i];
+      const b = TIME_KNOTS[i + 1];
+      if (clamped <= b.y) {
+        const local = (clamped - a.y) / (b.y - a.y);
+        return a.t + local * (b.t - a.t);
+      }
+    }
+    return 1;
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+    const u = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return u * u * (3 - 2 * u);
+  }
+
+  // Compute smooth visibility alpha in [0, 1] for a lifecycle window [inStart, fullStart, fullEnd, outEnd]
+  function lifecycleAlpha(year, win) {
+    if (!win) return 1;
+    const [inStart, fullStart, fullEnd, outEnd] = win;
+    if (year <= inStart) return inStart === fullStart && year === inStart ? 1 : 0;
+    if (year < fullStart) return smoothstep(inStart, fullStart, year);
+    if (year <= fullEnd) return 1;
+    if (outEnd <= fullEnd) return 1; // Endures into present
+    if (year < outEnd) return 1 - smoothstep(fullEnd, outEnd, year);
+    return 0;
+  }
+
+  function eraForYear(y) {
+    if (y < 560) return DATA.eras[1];  // Origins
+    if (y < 970) return DATA.eras[2];  // Tang Era
+    if (y < 1470) return DATA.eras[3]; // Mongol Peak
+    return DATA.eras[4];               // Modern
+  }
+
+  function formatYear(y) {
+    const rounded = Math.round(y);
+    return rounded >= 2005 ? "2010s – Present" : `${rounded} CE`;
+  }
+
+  // --- Geometry helpers & pre-smoothed caches for zero-jank 60fps animation ---
   function smoothPolygon(latLngs, iterations = 2) {
     let pts = latLngs.slice();
     for (let it = 0; it < iterations; it++) {
@@ -65,10 +139,6 @@
     return [lng, lat];
   }
 
-  function inCurrentEra(eras) {
-    return state.era === "all" || eras.includes(state.era);
-  }
-
   function centroidOfLatLngs(coords) {
     let latSum = 0;
     let lngSum = 0;
@@ -77,6 +147,52 @@
       lngSum += lng;
     });
     return [lngSum / coords.length, latSum / coords.length];
+  }
+
+  // Precompute smoothed geometries & arc-length tables once at startup
+  const GEOM_CACHE = {
+    aramaic: new Map(),
+    stThomas: new Map(),
+    steppe: new Map(),
+    routes: new Map()
+  };
+
+  DATA.aramaicAreas.forEach((a) => GEOM_CACHE.aramaic.set(a.id, smoothPolygon(a.coords, 2)));
+  DATA.stThomasAreas.forEach((a) => GEOM_CACHE.stThomas.set(a.id, smoothPolygon(a.coords, 2)));
+  DATA.steppePolities.forEach((p) => GEOM_CACHE.steppe.set(p.id, smoothPolygon(p.coords, 2)));
+
+  DATA.routes.forEach((r) => {
+    const coords = smoothLine(r.waypoints, 2);
+    const cumLen = [0];
+    let total = 0;
+    for (let i = 1; i < coords.length; i++) {
+      const dx = coords[i][0] - coords[i - 1][0];
+      const dy = coords[i][1] - coords[i - 1][1];
+      total += Math.hypot(dx, dy);
+      cumLen.push(total);
+    }
+    GEOM_CACHE.routes.set(r.id, { coords, cumLen, total });
+  });
+
+  // Slice a cached route smoothly by fractional arc-length p in [0, 1]
+  function sliceCachedRoute(cached, p) {
+    if (p >= 0.999) return cached.coords;
+    if (p <= 0.001) return null;
+    const targetDist = cached.total * p;
+    const out = [cached.coords[0]];
+    for (let i = 1; i < cached.coords.length; i++) {
+      if (cached.cumLen[i] <= targetDist) {
+        out.push(cached.coords[i]);
+      } else {
+        const segLen = cached.cumLen[i] - cached.cumLen[i - 1];
+        const frac = segLen > 0 ? (targetDist - cached.cumLen[i - 1]) / segLen : 0;
+        const a = cached.coords[i - 1];
+        const b = cached.coords[i];
+        out.push([a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac]);
+        break;
+      }
+    }
+    return out.length >= 2 ? out : null;
   }
 
   // --- High-DPI (3x) Offscreen Canvas Renderers for Classical Symbols & Serif Labels ---
@@ -137,7 +253,6 @@
     ctx.lineWidth = isDual ? 3.2 : 3.4;
     ctx.lineJoin = "round";
 
-    // Draw East Syriac Cross path
     const arm = 7.0;
     const thick = 1.35;
     ctx.beginPath();
@@ -159,7 +274,6 @@
     ctx.fillStyle = "#641e3e";
     ctx.fill();
 
-    // Small pearl finials on the 4 tips
     [
       [c, c - arm],
       [c, c + arm],
@@ -210,7 +324,6 @@
     ctx.stroke();
   }
 
-  // Render crisp 3x serif typography sprites (zero external glyph PBF dependency!)
   function registerTextSprite(map, id, text, opts) {
     const {
       font = '700 13.5px "Cormorant Garamond", Georgia, serif',
@@ -231,7 +344,6 @@
         : mCtx.measureText(text).width;
 
     const padX = 8;
-    const padY = 6;
     const height = 24;
     const width = Math.ceil(totalTextWidth + padX * 2);
 
@@ -308,13 +420,18 @@
     });
   }
 
-  // --- GeoJSON Builders ---
+  // --- Dynamic Chronological GeoJSON Builder ---
   function buildGeoJSON() {
-    // 1. Aramaic areas
+    const isAll = state.mode === "all";
+    const yr = state.year;
+    const TL = DATA.timelines;
+
+    // 1. Aramaic areas (smooth contraction 1 CE -> 1000 CE -> 2010+)
     const aramaicFeatures = [];
     if (state.layers.aramaic) {
       DATA.aramaicAreas.forEach((a) => {
-        if (!inCurrentEra(a.eras)) return;
+        const alpha = isAll ? 1 : lifecycleAlpha(yr, TL.aramaic[a.period]);
+        if (alpha < 0.01) return;
         aramaicFeatures.push({
           type: "Feature",
           properties: {
@@ -323,57 +440,67 @@
             period: a.period,
             name: a.name,
             color: a.color,
-            fillOpacity: a.fillOpacity,
-            weight: a.weight
+            fillOpacity: a.fillOpacity * alpha,
+            lineOpacity: 0.78 * alpha,
+            weight: a.weight,
+            alpha
           },
-          geometry: { type: "Polygon", coordinates: [smoothPolygon(a.coords, 2)] }
+          geometry: { type: "Polygon", coordinates: [GEOM_CACHE.aramaic.get(a.id)] }
         });
       });
     }
 
-    // 2. Modern Syriac enclave points & labels
+    // 2. Modern Syriac enclaves
     const enclaveFeatures = [];
     if (state.layers.aramaic) {
-      DATA.syriacEnclaves.forEach((e) => {
-        if (!inCurrentEra(e.eras)) return;
-        enclaveFeatures.push({
-          type: "Feature",
-          properties: {
-            id: e.id,
-            featureType: "enclave",
-            name: e.fullName,
-            labelImg: `lbl-enc-${e.id}`
-          },
-          geometry: { type: "Point", coordinates: toLngLat(e.coords) }
+      const encAlpha = isAll ? 1 : lifecycleAlpha(yr, TL.aramaic["2010"]);
+      if (encAlpha >= 0.01) {
+        DATA.syriacEnclaves.forEach((e) => {
+          enclaveFeatures.push({
+            type: "Feature",
+            properties: {
+              id: e.id,
+              featureType: "enclave",
+              name: e.fullName,
+              labelImg: `lbl-enc-${e.id}`,
+              alpha: encAlpha
+            },
+            geometry: { type: "Point", coordinates: toLngLat(e.coords) }
+          });
         });
-      });
+      }
     }
 
     // 3. St. Thomas Kerala area
     const stThomasFeatures = [];
     if (state.layers.stThomas) {
-      DATA.stThomasAreas.forEach((a) => {
-        if (!inCurrentEra(a.eras)) return;
-        stThomasFeatures.push({
-          type: "Feature",
-          properties: {
-            id: a.id,
-            featureType: "stThomas",
-            name: a.name,
-            color: a.color,
-            fillOpacity: a.fillOpacity
-          },
-          geometry: { type: "Polygon", coordinates: [smoothPolygon(a.coords, 2)] }
+      const stAlpha = isAll ? 1 : lifecycleAlpha(yr, TL.stThomas);
+      if (stAlpha >= 0.01) {
+        DATA.stThomasAreas.forEach((a) => {
+          stThomasFeatures.push({
+            type: "Feature",
+            properties: {
+              id: a.id,
+              featureType: "stThomas",
+              name: a.name,
+              color: a.color,
+              fillOpacity: a.fillOpacity * stAlpha,
+              lineOpacity: 0.75 * stAlpha,
+              alpha: stAlpha
+            },
+            geometry: { type: "Polygon", coordinates: [GEOM_CACHE.stThomas.get(a.id)] }
+          });
         });
-      });
+      }
     }
 
-    // 4. Steppe tribes & Kara Khitai polygons + label points
+    // 4. Steppe tribes & Kara Khitai
     const steppePolyFeatures = [];
     const steppeLabelFeatures = [];
     if (state.layers.steppe) {
       DATA.steppePolities.forEach((p) => {
-        if (!inCurrentEra(p.eras)) return;
+        const alpha = isAll ? 1 : lifecycleAlpha(yr, TL.steppe[p.id]);
+        if (alpha < 0.01) return;
         const isPolity = p.subtype === "polity";
         steppePolyFeatures.push({
           type: "Feature",
@@ -383,26 +510,44 @@
             subtype: p.subtype,
             name: p.name,
             color: p.color,
-            fillOpacity: isPolity ? 0.13 : 0.17
+            fillOpacity: (isPolity ? 0.13 : 0.17) * alpha,
+            lineOpacity: (isPolity ? 0.58 : 0.4) * alpha,
+            alpha
           },
-          geometry: { type: "Polygon", coordinates: [smoothPolygon(p.coords, 2)] }
+          geometry: { type: "Polygon", coordinates: [GEOM_CACHE.steppe.get(p.id)] }
         });
         steppeLabelFeatures.push({
           type: "Feature",
           properties: {
             id: p.id,
-            labelImg: `lbl-steppe-${p.id}`
+            labelImg: `lbl-steppe-${p.id}`,
+            alpha
           },
           geometry: { type: "Point", coordinates: toLngLat(p.labelPos) }
         });
       });
     }
 
-    // 5. Transmission corridors
+    // 5. Transmission corridors (linear growth from west to east + gentle fadeout)
     const routeFeatures = [];
     if (state.layers.routes) {
       DATA.routes.forEach((r) => {
-        if (!inCurrentEra(r.eras)) return;
+        const cached = GEOM_CACHE.routes.get(r.id);
+        let coords = cached.coords;
+        let alpha = 1;
+
+        if (!isAll) {
+          const [growStart, growEnd, fadeStart, fadeEnd] = TL.routes[r.id] || [1, 200, 1400, 1500];
+          if (yr <= growStart || yr >= fadeEnd) return;
+          const growP = smoothstep(growStart, growEnd, yr);
+          coords = sliceCachedRoute(cached, growP);
+          if (!coords) return;
+          if (yr > fadeStart) {
+            alpha = 1 - smoothstep(fadeStart, fadeEnd, yr);
+          }
+          if (alpha < 0.01) return;
+        }
+
         routeFeatures.push({
           type: "Feature",
           properties: {
@@ -411,33 +556,23 @@
             routeKind: r.styleKind || r.type,
             name: r.name,
             color: r.color,
-            weight: r.weight
+            weight: r.weight,
+            alpha
           },
-          geometry: { type: "LineString", coordinates: smoothLine(r.waypoints, 2) }
+          geometry: { type: "LineString", coordinates: coords }
         });
       });
     }
 
-    // 6. Sites (Icons + Tier 1 / Tier 2 Labels)
+    // 6. Sites (smoothly emerge at their historical era and fade in late 14th c.)
     const siteFeatures = [];
-    const labelOffsetByDir = {
-      top: [0, -17],
-      bottom: [0, 17],
-      left: [-13, 0],
-      right: [13, 0]
-    };
-    const anchorByDir = {
-      top: "bottom",
-      bottom: "top",
-      left: "right",
-      right: "left"
-    };
-
     DATA.sites.forEach((s) => {
-      if (!inCurrentEra(s.eras)) return;
       const isSee = s.category === "metropolitan" || s.category === "patriarchate";
       if (isSee && !state.layers.metropolitans) return;
       if (!isSee && !state.layers.discoveries) return;
+
+      const alpha = isAll ? 1 : lifecycleAlpha(yr, TL.sites[s.id]);
+      if (alpha < 0.01) return;
 
       const iconName =
         s.category === "patriarchate"
@@ -450,7 +585,6 @@
           ? "sym-manuscript"
           : "sym-artifact";
 
-      const dir = s.labelDir || "top";
       siteFeatures.push({
         type: "Feature",
         properties: {
@@ -460,9 +594,8 @@
           tier: s.tier,
           iconName,
           labelImg: `lbl-site-${s.id}`,
-          labelDir: dir,
-          labelAnchor: anchorByDir[dir] || "bottom",
-          labelOffset: labelOffsetByDir[dir] || [0, -17]
+          labelDir: s.labelDir || "top",
+          alpha
         },
         geometry: { type: "Point", coordinates: toLngLat(s.coords) }
       });
@@ -479,7 +612,7 @@
     };
   }
 
-  // --- MapLibre Style Definition (All WebGL Raster + Vector Layers) ---
+  // --- MapLibre Style Definition ---
   const parchmentWashGeoJSON = {
     type: "FeatureCollection",
     features: [
@@ -598,17 +731,15 @@
     attributionControl: true
   });
 
-  // Tune MapLibre native linear wheel zoom for ultra-smooth trackpad & mouse control
   map.scrollZoom.setWheelZoomRate(1 / 260);
   map.scrollZoom.setZoomRate(1 / 120);
-
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
   function fitOverview(animate = false) {
     const isWide = window.innerWidth >= 1000;
     const pad = isWide
-      ? { top: 44, bottom: 92, left: 268, right: 36 }
-      : { top: 180, bottom: 92, left: 24, right: 24 };
+      ? { top: 44, bottom: 96, left: 268, right: 36 }
+      : { top: 180, bottom: 96, left: 24, right: 24 };
     map.fitBounds(
       [
         [33.0, 7.5],
@@ -618,7 +749,6 @@
     );
   }
 
-  // Highlight pulse (WebGL circle synced natively with map)
   let pulseAnimFrame = null;
 
   function flashPulse(lngLat) {
@@ -667,8 +797,8 @@
   function updateSecondaryLabelOpacity() {
     if (!map.getLayer("layer-labels-tier2")) return;
     const expr = state.forceSecondaryLabels
-      ? 0.94
-      : ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, 0.94];
+      ? ["*", ["get", "alpha"], 0.94]
+      : ["*", ["get", "alpha"], ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, 0.94]];
     map.setPaintProperty("layer-labels-tier2", "icon-opacity", expr);
   }
 
@@ -684,7 +814,7 @@
     map.addSource("src-sites", { type: "geojson", data: gj.sites });
     map.addSource("src-highlight", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
 
-    // 1. Aramaic areas (layered 1 CE -> 1000 CE -> 2010+)
+    // 1. Aramaic areas
     [
       { id: "1ad", filter: ["==", ["get", "period"], "1ad"] },
       { id: "1000ad", filter: ["==", ["get", "period"], "1000ad"] },
@@ -708,7 +838,7 @@
         paint: {
           "line-color": ["get", "color"],
           "line-width": ["get", "weight"],
-          "line-opacity": 0.78
+          "line-opacity": ["get", "lineOpacity"]
         }
       });
     });
@@ -730,11 +860,11 @@
       paint: {
         "line-color": "#a27125",
         "line-width": 1.2,
-        "line-opacity": 0.75
+        "line-opacity": ["get", "lineOpacity"]
       }
     });
 
-    // 3. Steppe tribes & Kara Khitai (soft organic wash + gentle edge)
+    // 3. Steppe tribes & Kara Khitai
     map.addLayer({
       id: "layer-steppe-fill",
       type: "fill",
@@ -753,7 +883,7 @@
         "line-color": ["get", "color"],
         "line-width": 1.0,
         "line-blur": 1.5,
-        "line-opacity": 0.4
+        "line-opacity": ["get", "lineOpacity"]
       }
     });
     map.addLayer({
@@ -765,11 +895,11 @@
         "line-color": ["get", "color"],
         "line-width": 1.2,
         "line-dasharray": [4, 3],
-        "line-opacity": 0.58
+        "line-opacity": ["get", "lineOpacity"]
       }
     });
 
-    // 4. Transmission Corridors (solid overland, dashed steppe & branch, dotted maritime)
+    // 4. Transmission Corridors (dynamic alpha + progressive line growth)
     map.addLayer({
       id: "layer-route-land-main",
       type: "line",
@@ -779,7 +909,7 @@
       paint: {
         "line-color": "#7a4e2d",
         "line-width": ["interpolate", ["linear"], ["zoom"], 2, 1.4, 6, 2.2],
-        "line-opacity": 0.72
+        "line-opacity": ["*", 0.72, ["get", "alpha"]]
       }
     });
     map.addLayer({
@@ -792,7 +922,7 @@
         "line-color": "#7a4e2d",
         "line-width": ["interpolate", ["linear"], ["zoom"], 2, 1.15, 6, 1.8],
         "line-dasharray": [4, 4],
-        "line-opacity": 0.66
+        "line-opacity": ["*", 0.66, ["get", "alpha"]]
       }
     });
     map.addLayer({
@@ -805,7 +935,7 @@
         "line-color": "#44684d",
         "line-width": ["interpolate", ["linear"], ["zoom"], 2, 1.2, 6, 1.9],
         "line-dasharray": [3.5, 4],
-        "line-opacity": 0.66
+        "line-opacity": ["*", 0.66, ["get", "alpha"]]
       }
     });
     map.addLayer({
@@ -818,10 +948,9 @@
         "line-color": "#335c75",
         "line-width": ["interpolate", ["linear"], ["zoom"], 2, 1.4, 6, 2.1],
         "line-dasharray": [1.5, 4],
-        "line-opacity": 0.72
+        "line-opacity": ["*", 0.72, ["get", "alpha"]]
       }
     });
-    // Invisible wider hit buffer for easy clicking/hovering on routes
     map.addLayer({
       id: "layer-route-hit",
       type: "line",
@@ -829,7 +958,7 @@
       paint: { "line-width": 12, "line-opacity": 0 }
     });
 
-    // 5. Modern Syriac Enclave dots + zoom-in labels
+    // 5. Modern Syriac Enclave dots + labels
     map.addLayer({
       id: "layer-enclave-dots",
       type: "circle",
@@ -837,7 +966,9 @@
       paint: {
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 2.5, 2.8, 6, 4.5],
         "circle-color": "#7a1b28",
+        "circle-opacity": ["get", "alpha"],
         "circle-stroke-color": "#faf6ec",
+        "circle-stroke-opacity": ["get", "alpha"],
         "circle-stroke-width": 1.2
       }
     });
@@ -852,11 +983,11 @@
         "icon-ignore-placement": true
       },
       paint: {
-        "icon-opacity": ["interpolate", ["linear"], ["zoom"], 3.9, 0, 4.4, 1]
+        "icon-opacity": ["*", ["get", "alpha"], ["interpolate", ["linear"], ["zoom"], 3.9, 0, 4.4, 1]]
       }
     });
 
-    // 6. Steppe Tribe Engraved Typography
+    // 6. Steppe Tribe Typography
     map.addLayer({
       id: "layer-steppe-labels",
       type: "symbol",
@@ -865,6 +996,9 @@
         "icon-image": ["get", "labelImg"],
         "icon-allow-overlap": true,
         "icon-ignore-placement": true
+      },
+      paint: {
+        "icon-opacity": ["get", "alpha"]
       }
     });
 
@@ -883,7 +1017,7 @@
       }
     });
 
-    // 8. Site Symbols (Crosses, Manuscript Squares, Relic Diamonds)
+    // 8. Site Symbols
     map.addLayer({
       id: "layer-sites-icons",
       type: "symbol",
@@ -892,10 +1026,13 @@
         "icon-image": ["get", "iconName"],
         "icon-allow-overlap": true,
         "icon-ignore-placement": true
+      },
+      paint: {
+        "icon-opacity": ["get", "alpha"]
       }
     });
 
-    // 9. Engraved Site Labels (Tier 1 always visible; Tier 2 smoothly fades in on zoom)
+    // 9. Engraved Site Labels (Tier 1 & Tier 2)
     const dirFilters = ["top", "bottom", "left", "right"];
     const anchorMap = { top: "bottom", bottom: "top", left: "right", right: "left" };
     const offsetMap = { top: [0, -10], bottom: [0, 10], left: [-11, 0], right: [11, 0] };
@@ -912,11 +1049,13 @@
           "icon-offset": offsetMap[dir],
           "icon-allow-overlap": true,
           "icon-ignore-placement": true
+        },
+        paint: {
+          "icon-opacity": ["get", "alpha"]
         }
       });
     });
 
-    // Tier 2 combined layer (fade-in with linear zoom interpolation)
     map.addLayer({
       id: "layer-labels-tier2",
       type: "symbol",
@@ -946,14 +1085,14 @@
         "icon-ignore-placement": true
       },
       paint: {
-        "icon-opacity": ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, 0.94]
+        "icon-opacity": ["*", ["get", "alpha"], ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, 0.94]]
       }
     });
 
     setupMapInteractions();
   }
 
-  // --- Map Click & Hover Interactions (Priority-ordered) ---
+  // --- Map Click & Hover Interactions ---
   function setupMapInteractions() {
     const hoverTip = document.getElementById("hoverTip");
     const interactiveLayers = [
@@ -990,16 +1129,11 @@
     map.on("click", (e) => {
       const hits = map.queryRenderedFeatures(e.point, { layers: interactiveLayers });
       if (hits.length === 0) return;
-
-      const props = hits[0].properties;
-      const found = findFeatureById(props.id);
-      if (found) {
-        openDetail(found);
-      }
+      const found = findFeatureById(hits[0].properties.id);
+      if (found) openDetail(found);
     });
   }
 
-  // --- Look up full domain object by ID ---
   function findFeatureById(id) {
     const site = DATA.sites.find((s) => s.id === id);
     if (site) return { type: site.category, data: site, focusLngLat: toLngLat(site.coords), focusZoom: 5.0 };
@@ -1114,72 +1248,165 @@
     });
   }
 
-  // --- Minimal Historical Timeline ---
-  function renderTimeline() {
-    const track = document.getElementById("timelineTrack");
-    track.innerHTML = DATA.eras
+  // --- Continuous Timeline Scrubber & Smooth Playback ---
+  function renderTimelineTicks() {
+    const ticksEl = document.getElementById("timelineTicks");
+    const chronoEras = DATA.eras.slice(1); // Origins, Tang Era, Mongol Peak, Modern
+    ticksEl.innerHTML = chronoEras
       .map(
-        (e) => `
-      <button class="era-node ${state.era === e.id ? "active" : ""}" data-era="${e.id}">
-        <span class="era-dot"></span>
-        <span class="era-node-label">${e.shortLabel}</span>
-        <span class="era-node-years">${e.years}</span>
-      </button>`
+        (e) =>
+          `<button class="era-tick-btn" data-era="${e.id}" data-year="${e.targetYear}">
+            ${e.shortLabel}
+          </button>`
       )
       .join("");
 
-    track.querySelectorAll(".era-node").forEach((btn) => {
+    ticksEl.querySelectorAll(".era-tick-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         stopPlayback();
-        setEra(btn.dataset.era);
+        const targetYear = Number(btn.dataset.year);
+        animateToYear(targetYear, 850);
       });
     });
-
-    updateEraCaption();
   }
 
-  function updateEraCaption() {
-    const eraObj = DATA.eras.find((e) => e.id === state.era) || DATA.eras[0];
-    document.getElementById("eraYears").textContent = eraObj.years;
-    document.getElementById("eraTitle").textContent = eraObj.title;
-    document.getElementById("eraSummary").textContent = eraObj.summary;
+  function syncTimelineUI() {
+    const bar = document.querySelector(".timeline-bar");
+    const allBtn = document.getElementById("btnAllEras");
+    const slider = document.getElementById("timelineSlider");
+    const fill = document.getElementById("scrubberFill");
+    const thumb = document.getElementById("scrubberThumb");
+    const yearLabel = document.getElementById("scrubberYear");
+    const phaseLabel = document.getElementById("scrubberPhase");
+
+    const isChrono = state.mode === "chrono";
+    bar.classList.toggle("is-chrono", isChrono);
+    allBtn.classList.toggle("active", !isChrono);
+
+    if (!isChrono) {
+      slider.value = "0";
+      fill.style.width = "0%";
+      thumb.style.left = "0%";
+      yearLabel.textContent = "All Eras (1 CE – 2010)";
+      phaseLabel.textContent = "Combined Overview";
+
+      const allEra = DATA.eras[0];
+      document.getElementById("eraYears").textContent = allEra.years;
+      document.getElementById("eraTitle").textContent = allEra.title;
+      document.getElementById("eraSummary").textContent = allEra.summary;
+
+      document.querySelectorAll(".era-tick-btn").forEach((b) => b.classList.remove("active"));
+    } else {
+      const pct = (state.progress * 100).toFixed(2) + "%";
+      slider.value = String(Math.round(state.progress * 1000));
+      fill.style.width = pct;
+      thumb.style.left = pct;
+
+      const curEra = eraForYear(state.year);
+      yearLabel.textContent = formatYear(state.year);
+      phaseLabel.textContent = curEra.shortLabel;
+
+      document.getElementById("eraYears").textContent = formatYear(state.year);
+      document.getElementById("eraTitle").textContent = curEra.title;
+      document.getElementById("eraSummary").textContent = curEra.summary;
+
+      document.querySelectorAll(".era-tick-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.era === curEra.id);
+      });
+    }
   }
 
-  function setEra(eraId) {
-    state.era = eraId;
-    document.querySelectorAll(".era-node").forEach((n) => {
-      n.classList.toggle("active", n.dataset.era === eraId);
-    });
-    updateEraCaption();
+  function setAllErasMode() {
+    stopPlayback();
+    cancelTween();
+    state.mode = "all";
+    syncTimelineUI();
     updateGeoJSONSources();
   }
 
+  function setChronoProgress(p) {
+    state.mode = "chrono";
+    state.progress = Math.max(0, Math.min(1, p));
+    state.year = progressToYear(state.progress);
+    syncTimelineUI();
+    updateGeoJSONSources();
+  }
+
+  function cancelTween() {
+    if (state.tweenRafId) {
+      cancelAnimationFrame(state.tweenRafId);
+      state.tweenRafId = null;
+    }
+  }
+
+  // Smooth linear glide when clicking an era tick
+  function animateToYear(targetYear, durationMs = 800) {
+    cancelTween();
+    const targetP = yearToProgress(targetYear);
+    const startP = state.mode === "chrono" ? state.progress : Math.max(0, targetP - 0.14);
+    const startTime = performance.now();
+
+    function frame(now) {
+      const u = Math.min(1, (now - startTime) / durationMs);
+      const eased = u * u * (3 - 2 * u);
+      setChronoProgress(startP + (targetP - startP) * eased);
+      if (u < 1) {
+        state.tweenRafId = requestAnimationFrame(frame);
+      } else {
+        state.tweenRafId = null;
+      }
+    }
+
+    state.tweenRafId = requestAnimationFrame(frame);
+  }
+
   function startPlayback() {
-    const seq = ["era1", "era2", "era3", "era4"];
-    let idx = seq.indexOf(state.era);
-    idx = idx === -1 ? 0 : (idx + 1) % seq.length;
+    cancelTween();
+    if (state.mode === "all" || state.progress >= 0.995) {
+      state.mode = "chrono";
+      state.progress = 0;
+      state.year = 1;
+    }
+
+    state.isPlaying = true;
+    state.lastFrameTime = performance.now();
 
     const btn = document.getElementById("btnPlayTimeline");
     btn.classList.add("playing");
+    btn.setAttribute("aria-label", "Pause Timeline");
+    btn.setAttribute("title", "Pause Timeline");
     document.getElementById("iconPlay").classList.add("hidden");
     document.getElementById("iconPause").classList.remove("hidden");
 
-    const step = () => {
-      setEra(seq[idx]);
-      idx = (idx + 1) % seq.length;
-    };
+    function step(now) {
+      if (!state.isPlaying) return;
+      const dt = Math.min(80, now - state.lastFrameTime);
+      state.lastFrameTime = now;
 
-    step();
-    state.playTimer = setInterval(step, 4600);
+      const nextP = state.progress + dt / PLAY_DURATION_MS;
+      if (nextP >= 1) {
+        setChronoProgress(1);
+        stopPlayback();
+        return;
+      }
+      setChronoProgress(nextP);
+      state.playRafId = requestAnimationFrame(step);
+    }
+
+    setChronoProgress(state.progress);
+    state.playRafId = requestAnimationFrame(step);
   }
 
   function stopPlayback() {
-    if (state.playTimer) {
-      clearInterval(state.playTimer);
-      state.playTimer = null;
+    state.isPlaying = false;
+    if (state.playRafId) {
+      cancelAnimationFrame(state.playRafId);
+      state.playRafId = null;
     }
     const btn = document.getElementById("btnPlayTimeline");
     btn.classList.remove("playing");
+    btn.setAttribute("aria-label", "Play Timeline");
+    btn.setAttribute("title", "Play Continuous Timeline");
     document.getElementById("iconPlay").classList.remove("hidden");
     document.getElementById("iconPause").classList.add("hidden");
   }
@@ -1208,8 +1435,7 @@
         const c = DATA.corrections.find((x) => x.id === el.dataset.corr);
         if (!c) return;
         document.getElementById("correctionsModal").classList.add("hidden");
-        stopPlayback();
-        if (state.era !== "all") setEra("all");
+        setAllErasMode();
         const targetLngLat = toLngLat(c.targetCoords);
         map.flyTo({ center: targetLngLat, zoom: c.zoom - 1.0, duration: 900, essential: true });
         flashPulse(targetLngLat);
@@ -1264,8 +1490,7 @@
         li.addEventListener("click", () => {
           const hit = matches.find((m) => m.id === li.dataset.id);
           if (!hit) return;
-          stopPlayback();
-          if (!inCurrentEra(hit.data.eras)) setEra("all");
+          setAllErasMode();
           closePopovers();
           map.flyTo({ center: hit.lngLat, zoom: hit.zoom, duration: 900, essential: true });
           openDetail({ type: hit.type, data: hit.data, focusLngLat: hit.lngLat, focusZoom: hit.zoom });
@@ -1317,7 +1542,7 @@
     optionsPopover.addEventListener("click", (e) => e.stopPropagation());
     document.addEventListener("click", closePopovers);
 
-    // Interactive Legend click-to-toggle
+    // Interactive Legend
     document.querySelectorAll(".legend-group[data-layer]").forEach((grp) => {
       const toggle = () => {
         const key = grp.dataset.layer;
@@ -1342,7 +1567,7 @@
       collapseBtn.innerHTML = collapsed ? "+" : "&minus;";
     });
 
-    // Basemap switching (WebGL layer visibility)
+    // Basemap switching
     document.querySelectorAll('input[name="basemap"]').forEach((radio) => {
       radio.addEventListener("change", () => {
         if (!radio.checked) return;
@@ -1359,7 +1584,7 @@
       });
     });
 
-    // Modern borders reference toggle
+    // Modern borders overlay
     document.getElementById("toggleModernBorders").addEventListener("change", (e) => {
       state.showModernBorders = e.target.checked;
       if (map.getLayer("ref-modern-borders")) {
@@ -1373,13 +1598,21 @@
       updateSecondaryLabelOpacity();
     });
 
-    // Timeline playback
+    // Timeline controls
     document.getElementById("btnPlayTimeline").addEventListener("click", () => {
-      if (state.playTimer) stopPlayback();
+      if (state.isPlaying) stopPlayback();
       else startPlayback();
     });
 
-    // Dossier drawer controls
+    document.getElementById("btnAllEras").addEventListener("click", setAllErasMode);
+
+    document.getElementById("timelineSlider").addEventListener("input", (e) => {
+      stopPlayback();
+      cancelTween();
+      setChronoProgress(Number(e.target.value) / 1000);
+    });
+
+    // Dossier controls
     document.getElementById("btnCloseDrawer").addEventListener("click", closeDossier);
 
     document.getElementById("btnZoomToFeature").addEventListener("click", () => {
@@ -1419,11 +1652,11 @@
   bindEvents();
   setupSearch();
   renderRegionsMenu();
-  renderTimeline();
+  renderTimelineTicks();
   renderCorrectionsModal();
+  syncTimelineUI();
 
   map.on("load", async () => {
-    // Wait briefly for Google Fonts (Cormorant Garamond & Cinzel) before baking crisp 3x WebGL label sprites
     try {
       await Promise.race([
         document.fonts.ready,

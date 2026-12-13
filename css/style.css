@@ -561,7 +561,7 @@ body {
   border-top-width: 2.2px;
 }
 
-/* Bottom-Center Minimal Historical Timeline */
+/* Bottom-Center Continuous Historical Timeline Scrubber */
 .timeline-bar {
   position: absolute;
   bottom: 20px;
@@ -569,18 +569,19 @@ body {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   padding: 9px 18px 8px 13px;
   background: var(--parchment-panel);
   backdrop-filter: blur(8px);
   border: 1px solid var(--rule-strong);
   box-shadow: var(--shadow-atlas);
   z-index: 570;
+  width: min(590px, calc(100vw - 36px));
 }
 
 .timeline-play {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   border: 1px solid var(--crimson);
   background: transparent;
@@ -599,78 +600,143 @@ body {
   color: var(--parchment-solid);
 }
 
-.timeline-track {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 24px;
-}
-
-.timeline-track::before {
-  content: "";
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  top: 7px;
-  height: 1px;
-  background: var(--rule-strong);
-  z-index: 0;
-}
-
-.era-node {
-  position: relative;
-  z-index: 1;
-  border: none;
+.all-eras-btn {
+  border: 1px solid var(--rule-strong);
   background: transparent;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-  padding: 0 2px;
-}
-
-.era-dot {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--parchment-solid);
-  border: 1.8px solid var(--ink-muted);
-  transition: all 0.18s ease;
-  margin-top: 2px;
-}
-
-.era-node:hover .era-dot {
-  border-color: var(--crimson);
-  transform: scale(1.2);
-}
-
-.era-node.active .era-dot {
-  background: var(--crimson);
-  border-color: var(--crimson);
-  box-shadow: 0 0 0 3px rgba(122, 27, 40, 0.18);
-  transform: scale(1.15);
-}
-
-.era-node-label {
+  padding: 4px 10px;
   font-family: var(--font-serif);
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-soft);
+  cursor: pointer;
   white-space: nowrap;
-  line-height: 1;
+  flex-shrink: 0;
+  transition: all 0.16s ease;
 }
 
-.era-node.active .era-node-label {
+.all-eras-btn:hover {
+  border-color: var(--crimson);
   color: var(--crimson);
-  font-weight: 700;
 }
 
-.era-node-years {
-  font-size: 9.5px;
-  color: var(--ink-muted);
+.all-eras-btn.active {
+  background: var(--crimson);
+  border-color: var(--crimson);
+  color: var(--parchment-solid);
+}
+
+.scrubber-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.scrubber-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.scrubber-year {
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--crimson);
+  font-variant-numeric: tabular-nums;
+}
+
+.scrubber-phase {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 12.5px;
+  color: var(--ink-soft);
   white-space: nowrap;
-  line-height: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scrubber-rail {
+  position: relative;
+  height: 16px;
+  display: flex;
+  align-items: center;
+}
+
+.scrubber-rail::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--rule-strong);
+}
+
+.scrubber-fill {
+  position: absolute;
+  left: 0;
+  height: 2px;
+  width: 0%;
+  background: var(--crimson);
+  pointer-events: none;
+}
+
+.scrubber-thumb {
+  position: absolute;
+  left: 0%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--crimson);
+  border: 2px solid var(--parchment-solid);
+  box-shadow: 0 0 0 1.5px var(--crimson);
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0.35;
+  transition: opacity 0.16s ease;
+}
+
+.timeline-bar.is-chrono .scrubber-thumb {
+  opacity: 1;
+}
+
+#timelineSlider {
+  position: relative;
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.timeline-ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.era-tick-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--ink-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.era-tick-btn:hover,
+.era-tick-btn.active {
+  color: var(--crimson);
+  font-weight: 600;
 }
 
 /* On-Demand Right Editorial Dossier */

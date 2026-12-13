@@ -25,6 +25,7 @@ window.SYRIAC_ATLAS_DATA = {
       id: "all",
       shortLabel: "All Eras",
       years: "1 CE – 2010",
+      targetYear: null,
       title: "Two Millennia Across Eurasia",
       summary: "The contraction of spoken Aramaic in West Asia contrasted with the medieval expansion of Syriac Christianity along overland, steppe, and maritime corridors."
     },
@@ -32,6 +33,7 @@ window.SYRIAC_ATLAS_DATA = {
       id: "era1",
       shortLabel: "Origins",
       years: "ca. 1 – 500 CE",
+      targetYear: 260,
       title: "Aramaic Heartland & Early Indian Ocean Links",
       summary: "Aramaic was the common tongue across the Fertile Crescent. Its eastern dialect, Syriac, became the liturgical voice of the Church of the East, reaching Kerala via Indian Ocean trade."
     },
@@ -39,6 +41,7 @@ window.SYRIAC_ATLAS_DATA = {
       id: "era2",
       shortLabel: "Tang Era",
       years: "ca. 600 – 900 CE",
+      targetYear: 781,
       title: "Eastward Mission Along the Silk Road",
       summary: "From Seleucia-Ctesiphon and Baghdad, metropolitan sees flourished across Merv, Herat, and Samarkand into Tang Chang'an (Xi'an Stele, 781 CE), Dunhuang, and Unified Silla Korea."
     },
@@ -46,6 +49,7 @@ window.SYRIAC_ATLAS_DATA = {
       id: "era3",
       shortLabel: "Mongol Peak",
       years: "ca. 1000 – 1400 CE",
+      targetYear: 1285,
       title: "Steppe Confederations & the Yuan World",
       summary: "Even as spoken Aramaic retreated in West Asia, Syriac Christianity peaked across Eurasia—embraced by Kerait, Naiman, Ongud, and Merkit tribes, with sees in Khanbaliq and thriving ports like Quanzhou."
     },
@@ -53,10 +57,58 @@ window.SYRIAC_ATLAS_DATA = {
       id: "era4",
       shortLabel: "Modern",
       years: "2010s – Present",
+      targetYear: 2010,
       title: "Living Enclaves & Malabar Continuity",
-      summary: "Spoken Neo-Aramaic endures in four small West Asian enclaves—Tur Abdin, Khabur, Nineveh Plains, and Anti-Lebanon—while millions of St. Thomas Christians in Kerala preserve a living Syriac liturgy."
+      summary: "Following 14th-century plague, Islamization, Timur's campaigns, and the fall of the Yuan, Central and East Asian sees vanished—leaving four West Asian Neo-Aramaic enclaves and Kerala's St. Thomas Christians."
     }
   ],
+
+  // Historical lifecycle windows [fadeInStart, fullStart, fullEnd, fadeOutEnd] for smooth continuous animation
+  timelines: {
+    aramaic: {
+      "1ad": [1, 1, 630, 960],
+      "1000ad": [660, 940, 1450, 1920],
+      "2010": [1720, 1930, 2010, 2010]
+    },
+    stThomas: [52, 220, 2010, 2010],
+    steppe: {
+      kerait: [980, 1020, 1290, 1380],
+      naimans: [1020, 1080, 1290, 1380],
+      merkits: [1040, 1100, 1260, 1350],
+      ongud: [1100, 1160, 1350, 1420],
+      kara_khitai: [1124, 1145, 1218, 1270]
+    },
+    sites: {
+      seleucia_baghdad: [280, 350, 1330, 1430],
+      merv: [420, 500, 1340, 1430],
+      herat: [440, 530, 1340, 1430],
+      bukhara: [640, 720, 1330, 1420],
+      samarqand: [580, 660, 1350, 1440],
+      navekath: [920, 1000, 1340, 1400],
+      kashgar: [740, 820, 1360, 1440],
+      khotan: [720, 800, 1320, 1410],
+      turfan: [780, 860, 1330, 1410],
+      mogao_caves: [640, 700, 980, 1080],
+      changan_xian: [635, 680, 1350, 1430],
+      gyeongju: [720, 780, 920, 1020],
+      tangut: [1040, 1100, 1350, 1430],
+      khanbaliq: [1220, 1275, 1368, 1440],
+      anshan: [980, 1005, 1240, 1340],
+      quanzhou: [1240, 1280, 1368, 1440],
+      patna: [700, 780, 1300, 1400],
+      cranganore: [52, 200, 2010, 2010],
+      mylapore: [550, 630, 1320, 1420]
+    },
+    routes: {
+      // [growStart, growEnd, fadeOutStart, fadeOutEnd]
+      route_maritime: [60, 1280, 1380, 1520],
+      route_land_silk: [400, 680, 1360, 1460],
+      route_south_tarim: [540, 1120, 1360, 1460],
+      route_tang_silla: [660, 790, 930, 1040],
+      route_yuan_north: [1020, 1285, 1370, 1450],
+      route_steppe: [960, 1260, 1350, 1440]
+    }
+  },
 
   // I. West Asian Aramaic-speaking zones (1 CE -> 1000 CE -> 2010+)
   aramaicAreas: [
