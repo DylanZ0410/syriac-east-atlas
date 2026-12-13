@@ -5,12 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>The Syriac East — Historical Atlas of Aramaic &amp; the Church of the East</title>
 
-  <!-- MapLibre GL JS 4.7.1 (with jsDelivr fallback) -->
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
-    onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css';"
-  />
+  <!-- Self-hosted MapLibre GL JS 4.7.1 (zero external JS/CSS CDN dependency) -->
+  <link rel="stylesheet" href="vendor/maplibre-gl.css" />
   <!-- Classical Editorial Serif + Clean Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -26,14 +22,28 @@
     <!-- Full-bleed WebGL Map -->
     <div id="map"></div>
 
+    <!-- Visible Fallback Notice if WebGL / Init Fails (never silently blank) -->
+    <div id="atlasError" class="atlas-error hidden" role="alert">
+      <div class="atlas-error-card">
+        <div class="cartouche-kicker">DISPLAY NOTICE</div>
+        <h2 id="atlasErrorTitle">Unable to initialize interactive map</h2>
+        <p id="atlasErrorBody"></p>
+      </div>
+    </div>
+
     <!-- Lightweight Hover Tooltip -->
     <div id="hoverTip" class="atlas-hover-tip hidden"></div>
 
     <!-- Top-Left Classical Cartouche -->
     <header class="cartouche" id="cartouche">
       <div class="cartouche-inner">
-        <div class="cartouche-kicker">HISTORICAL DIGITAL ATLAS &middot; 1 CE &ndash; 2010</div>
-        <h1 class="cartouche-title">The Syriac East</h1>
+        <div class="cartouche-head-row">
+          <div>
+            <div class="cartouche-kicker">HISTORICAL DIGITAL ATLAS &middot; 1 CE &ndash; 2010</div>
+            <h1 class="cartouche-title">The Syriac East</h1>
+          </div>
+          <button id="btnToggleCartouche" class="mobile-fold-btn" aria-label="Toggle description" title="Toggle description">Info</button>
+        </div>
         <p class="cartouche-subtitle">
           Aramaic Contraction &amp; the Trans-Eurasian Spread of the Church of the East
         </p>
@@ -280,26 +290,9 @@
     </div>
   </div>
 
-  <!-- Scripts (with automatic jsDelivr fallback if unpkg is unreachable) -->
+  <!-- Scripts (100% self-hosted, zero external CDN risk) -->
+  <script src="vendor/maplibre-gl.js"></script>
   <script src="data/map-data.js"></script>
-  <script>
-    (function loadAtlas() {
-      function bootApp() {
-        var s = document.createElement("script");
-        s.src = "js/app.js";
-        document.body.appendChild(s);
-      }
-      var primary = document.createElement("script");
-      primary.src = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js";
-      primary.onload = bootApp;
-      primary.onerror = function () {
-        var fallback = document.createElement("script");
-        fallback.src = "https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js";
-        fallback.onload = bootApp;
-        document.body.appendChild(fallback);
-      };
-      document.body.appendChild(primary);
-    })();
-  </script>
+  <script src="js/app.js"></script>
 </body>
 </html>

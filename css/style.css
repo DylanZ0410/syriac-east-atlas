@@ -139,6 +139,56 @@ body {
   padding: 13px 16px 11px;
 }
 
+.cartouche-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mobile-fold-btn {
+  display: none;
+  border: 1px solid var(--rule-strong);
+  background: transparent;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.atlas-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 950;
+  background: rgba(223, 216, 203, 0.85);
+}
+
+.atlas-error-card {
+  max-width: 420px;
+  background: var(--parchment-solid);
+  border: 1px solid var(--rule-strong);
+  box-shadow: var(--shadow-atlas);
+  padding: 18px 20px;
+}
+
+.atlas-error-card h2 {
+  font-family: var(--font-display);
+  font-size: 17px;
+  margin-bottom: 8px;
+}
+
+.atlas-error-card p {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
 .cartouche-kicker {
   font-family: var(--font-sans);
   font-size: 9.5px;
@@ -1183,15 +1233,64 @@ body {
 
 @media (max-width: 900px) {
   .cartouche {
-    width: 280px;
+    width: 296px;
   }
   .legend-card {
     display: none;
   }
-  .timeline-track {
-    gap: 14px;
-  }
   .corr-cols {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .cartouche {
+    top: 10px;
+    left: 10px;
+    right: 54px;
+    width: auto;
+    max-width: none;
+  }
+  .cartouche-inner {
+    padding: 9px 12px 8px;
+  }
+  .cartouche-title {
+    font-size: 17px;
+  }
+  .mobile-fold-btn {
+    display: inline-block;
+  }
+  .cartouche.mobile-compact .cartouche-subtitle,
+  .cartouche.mobile-compact .cartouche-divider,
+  .cartouche.mobile-compact .era-caption {
+    display: none;
+  }
+  .cartouche-toolbar {
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+  .timeline-bar {
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    transform: none;
+    width: auto;
+    padding: 8px 12px 7px 10px;
+    gap: 8px;
+  }
+  .all-eras-btn {
+    padding: 3px 7px;
+    font-size: 11.5px;
+  }
+  .dossier-drawer {
+    top: auto;
+    bottom: 86px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-height: 46vh;
+  }
+  .atlas-canvas.dossier-open .maplibregl-ctrl-top-right {
+    right: 10px;
   }
 }

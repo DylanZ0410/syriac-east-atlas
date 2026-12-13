@@ -9,6 +9,39 @@
 
   const DATA = window.SYRIAC_ATLAS_DATA;
 
+  function showFatalNotice(title, body) {
+    const el = document.getElementById("atlasError");
+    if (!el) return;
+    document.getElementById("atlasErrorTitle").textContent = title;
+    document.getElementById("atlasErrorBody").textContent = body;
+    el.classList.remove("hidden");
+  }
+
+  function hasWebGLSupport() {
+    try {
+      const c = document.createElement("canvas");
+      return !!(window.WebGLRenderingContext && (c.getContext("webgl2") || c.getContext("webgl") || c.getContext("experimental-webgl")));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  if (typeof maplibregl === "undefined") {
+    showFatalNotice(
+      "Map engine failed to load",
+      "The map library could not be loaded. Please refresh the page or open the link in Safari, Chrome, or Edge."
+    );
+    return;
+  }
+
+  if (!hasWebGLSupport()) {
+    showFatalNotice(
+      "WebGL is unavailable in this browser",
+      "This interactive atlas uses WebGL graphics, which appears disabled in the current browser or preview window. Please open this link directly in Safari, Chrome, or Edge with hardware acceleration enabled."
+    );
+    return;
+  }
+
   const state = {
     mode: "all", // "all" (static overview) | "chrono" (continuous year)
     progress: 0, // [0, 1] along chronological track
@@ -293,10 +326,9 @@
     ctx.fillStyle = "#2f5470";
     ctx.strokeStyle = "#faf6ec";
     ctx.lineWidth = 1.7;
-    ctx.beginPath();
-    ctx.roundRect(c - r, c - r, r * 2, r * 2, 1.5);
-    ctx.fill();
-    ctx.stroke();
+    // Standard fillRect/strokeRect for universal browser compatibility (avoids newer ctx.roundRect)
+    ctx.fillRect(c - r, c - r, r * 2, r * 2);
+    ctx.strokeRect(c - r, c - r, r * 2, r * 2);
 
     ctx.strokeStyle = "#faf6ec";
     ctx.lineWidth = 1.1;
@@ -716,30 +748,42 @@
     ]
   };
 
-  // Initialize MapLibre WebGL Map
-  const map = new maplibregl.Map({
-    container: "map",
-    style: baseStyle,
-    center: [81.0, 32.5],
-    zoom: 2.5,
-    minZoom: 1.8,
-    maxZoom: 9.0,
-    maxBounds: [[0, -18], [165, 74]],
-    dragRotate: false,
-    pitchWithRotate: false,
-    touchPitch: false,
-    attributionControl: true
-  });
+  // Initialize MapLibre WebGL Map with graceful error handling
+  let map;
+  try {
+    map = new maplibregl.Map({
+      container: "map",
+      style: baseStyle,
+      center: [81.0, 32.5],
+      zoom: 2.5,
+      minZoom: 1.5,
+      maxZoom: 9.0,
+      maxBounds: [[0, -18], [165, 74]],
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+      attributionControl: true
+    });
+  } catch (err) {
+    showFatalNotice(
+      "Unable to start WebGL map",
+      "Your browser could not create a WebGL context (" + (err && err.message ? err.message : "unknown error") + "). Please try opening the link in Safari, Chrome, or Edge."
+    );
+    return;
+  }
 
   map.scrollZoom.setWheelZoomRate(1 / 260);
   map.scrollZoom.setZoomRate(1 / 120);
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
   function fitOverview(animate = false) {
-    const isWide = window.innerWidth >= 1000;
-    const pad = isWide
-      ? { top: 44, bottom: 96, left: 268, right: 36 }
-      : { top: 180, bottom: 96, left: 24, right: 24 };
+    const w = window.innerWidth;
+    const pad =
+      w >= 1000
+        ? { top: 44, bottom: 96, left: 268, right: 36 }
+        : w <= 720
+        ? { top: 108, bottom: 94, left: 16, right: 16 }
+        : { top: 170, bottom: 96, left: 24, right: 24 };
     map.fitBounds(
       [
         [33.0, 7.5],
@@ -1627,6 +1671,19 @@
       }
     });
 
+    // Mobile cartouche compact toggle
+    const cartoucheEl = document.getElementById("cartouche");
+    const foldBtn = document.getElementById("btnToggleCartouche");
+    if (window.innerWidth <= 720) {
+      cartoucheEl.classList.add("mobile-compact");
+    }
+    if (foldBtn) {
+      foldBtn.addEventListener("click", () => {
+        const compact = cartoucheEl.classList.toggle("mobile-compact");
+        foldBtn.textContent = compact ? "Info" : "Hide";
+      });
+    }
+
     // Editorial Notes modal
     const modal = document.getElementById("correctionsModal");
     document.getElementById("btnCorrections").addEventListener("click", () => {
@@ -1659,15 +1716,22 @@
   map.on("load", async () => {
     try {
       await Promise.race([
-        document.fonts.ready,
+        document.fonts ? document.fonts.ready : Promise.resolve(),
         new Promise((resolve) => setTimeout(resolve, 1400))
       ]);
     } catch (_) {
       // Fallback safely to Georgia serif
     }
-    registerSiteIcons(map);
-    registerAllLabelSprites(map);
-    addAtlasLayers();
-    fitOverview(false);
+    try {
+      registerSiteIcons(map);
+      registerAllLabelSprites(map);
+      addAtlasLayers();
+      fitOverview(false);
+    } catch (err) {
+      showFatalNotice(
+        "Map layer rendering failed",
+        "An unexpected error occurred while drawing the historical layers: " + (err && err.message ? err.message : String(err))
+      );
+    }
   });
 })();
