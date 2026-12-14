@@ -26,21 +26,9 @@
     }
   }
 
-  if (typeof maplibregl === "undefined") {
-    showFatalNotice(
-      "Map engine failed to load",
-      "The map library could not be loaded. Please refresh the page or open the link in Safari, Chrome, or Edge."
-    );
-    return;
-  }
-
-  if (!hasWebGLSupport()) {
-    showFatalNotice(
-      "WebGL is unavailable in this browser",
-      "This interactive atlas uses WebGL graphics, which appears disabled in the current browser or preview window. Please open this link directly in Safari, Chrome, or Edge with hardware acceleration enabled."
-    );
-    return;
-  }
+  const forceCanvasParam =
+    typeof URLSearchParams !== "undefined" &&
+    new URLSearchParams(window.location.search).get("renderer") === "canvas";
 
   const state = {
     mode: "all", // "all" (static overview) | "chrono" (continuous year)
@@ -494,6 +482,7 @@
               id: e.id,
               featureType: "enclave",
               name: e.fullName,
+              shortLabel: e.name,
               labelImg: `lbl-enc-${e.id}`,
               alpha: encAlpha
             },
@@ -552,6 +541,8 @@
           type: "Feature",
           properties: {
             id: p.id,
+            text: p.name.toUpperCase(),
+            isPolity,
             labelImg: `lbl-steppe-${p.id}`,
             alpha
           },
@@ -623,6 +614,7 @@
           id: s.id,
           featureType: s.category,
           name: s.name,
+          shortName: s.shortName,
           tier: s.tier,
           iconName,
           labelImg: `lbl-site-${s.id}`,
@@ -748,33 +740,66 @@
     ]
   };
 
-  // Initialize MapLibre WebGL Map with graceful error handling
-  let map;
-  try {
-    map = new maplibregl.Map({
-      container: "map",
-      style: baseStyle,
-      center: [81.0, 32.5],
-      zoom: 2.5,
-      minZoom: 1.5,
-      maxZoom: 9.0,
-      maxBounds: [[0, -18], [165, 74]],
-      dragRotate: false,
-      pitchWithRotate: false,
-      touchPitch: false,
-      attributionControl: true
+  // Initialize WebGL MapLibre engine, or seamlessly fall back to zero-WebGL 2D Canvas engine
+  let map = null;
+  let canvasEngine = null;
+
+  function bootCanvasFallback() {
+    if (typeof window.createCanvasAtlasEngine !== "function") {
+      showFatalNotice(
+        "Unable to initialize interactive map",
+        "Neither WebGL nor the 2D Canvas renderer could be started in this browser."
+      );
+      return false;
+    }
+    map = null;
+    canvasEngine = window.createCanvasAtlasEngine({
+      containerId: "map",
+      onSelectFeature: (id) => {
+        const found = findFeatureById(id);
+        if (found) openDetail(found);
+      }
     });
-  } catch (err) {
-    showFatalNotice(
-      "Unable to start WebGL map",
-      "Your browser could not create a WebGL context (" + (err && err.message ? err.message : "unknown error") + "). Please try opening the link in Safari, Chrome, or Edge."
-    );
-    return;
+    return true;
   }
 
-  map.scrollZoom.setWheelZoomRate(1 / 260);
-  map.scrollZoom.setZoomRate(1 / 120);
-  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+  if (forceCanvasParam || typeof maplibregl === "undefined" || !hasWebGLSupport()) {
+    if (!bootCanvasFallback()) return;
+  } else {
+    try {
+      map = new maplibregl.Map({
+        container: "map",
+        style: baseStyle,
+        center: [81.0, 32.5],
+        zoom: 2.5,
+        minZoom: 1.5,
+        maxZoom: 9.0,
+        maxBounds: [[0, -18], [165, 74]],
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
+        attributionControl: true
+      });
+      map.scrollZoom.setWheelZoomRate(1 / 260);
+      map.scrollZoom.setZoomRate(1 / 120);
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    } catch (_) {
+      if (!bootCanvasFallback()) return;
+    }
+  }
+
+  function getCurrentZoom() {
+    if (canvasEngine) return canvasEngine.getZoom();
+    return map ? map.getZoom() : 2.5;
+  }
+
+  function flyCamera(opts) {
+    if (canvasEngine) {
+      canvasEngine.flyTo(opts);
+    } else if (map) {
+      map.flyTo({ ...opts, essential: true });
+    }
+  }
 
   function fitOverview(animate = false) {
     const w = window.innerWidth;
@@ -784,19 +809,25 @@
         : w <= 720
         ? { top: 108, bottom: 94, left: 16, right: 16 }
         : { top: 170, bottom: 96, left: 24, right: 24 };
-    map.fitBounds(
-      [
-        [33.0, 7.5],
-        [130.5, 53.0]
-      ],
-      { padding: pad, duration: animate ? 850 : 0 }
-    );
+    const bounds = [
+      [33.0, 7.5],
+      [130.5, 53.0]
+    ];
+    if (canvasEngine) {
+      canvasEngine.fitBounds(bounds, { padding: pad, duration: animate ? 850 : 0 });
+    } else if (map) {
+      map.fitBounds(bounds, { padding: pad, duration: animate ? 850 : 0 });
+    }
   }
 
   let pulseAnimFrame = null;
 
   function flashPulse(lngLat) {
-    if (!map.getSource("src-highlight")) return;
+    if (canvasEngine) {
+      canvasEngine.flashPulse(lngLat);
+      return;
+    }
+    if (!map || !map.getSource("src-highlight")) return;
     if (pulseAnimFrame) cancelAnimationFrame(pulseAnimFrame);
 
     map.getSource("src-highlight").setData({
@@ -827,8 +858,12 @@
   }
 
   function updateGeoJSONSources() {
-    if (!map.getSource("src-sites")) return;
     const gj = buildGeoJSON();
+    if (canvasEngine) {
+      canvasEngine.setData(gj);
+      return;
+    }
+    if (!map || !map.getSource("src-sites")) return;
     map.getSource("src-aramaic").setData(gj.aramaic);
     map.getSource("src-enclaves").setData(gj.enclaves);
     map.getSource("src-st-thomas").setData(gj.stThomas);
@@ -839,7 +874,11 @@
   }
 
   function updateSecondaryLabelOpacity() {
-    if (!map.getLayer("layer-labels-tier2")) return;
+    if (canvasEngine) {
+      canvasEngine.setForceSecondary(state.forceSecondaryLabels);
+      return;
+    }
+    if (!map || !map.getLayer("layer-labels-tier2")) return;
     const expr = state.forceSecondaryLabels
       ? ["*", ["get", "alpha"], 0.94]
       : ["interpolate", ["linear"], ["zoom"], 3.3, 0, 3.85, ["*", ["get", "alpha"], 0.94]];
@@ -1281,11 +1320,10 @@
         if (preset.bounds) {
           fitOverview(true);
         } else {
-          map.flyTo({
+          flyCamera({
             center: toLngLat(preset.center),
             zoom: preset.zoom - 1.0,
-            duration: 900,
-            essential: true
+            duration: 900
           });
         }
       });
@@ -1481,7 +1519,7 @@
         document.getElementById("correctionsModal").classList.add("hidden");
         setAllErasMode();
         const targetLngLat = toLngLat(c.targetCoords);
-        map.flyTo({ center: targetLngLat, zoom: c.zoom - 1.0, duration: 900, essential: true });
+        flyCamera({ center: targetLngLat, zoom: c.zoom - 1.0, duration: 900 });
         flashPulse(targetLngLat);
         const found = findFeatureById(c.targetId);
         if (found) openDetail(found);
@@ -1536,7 +1574,7 @@
           if (!hit) return;
           setAllErasMode();
           closePopovers();
-          map.flyTo({ center: hit.lngLat, zoom: hit.zoom, duration: 900, essential: true });
+          flyCamera({ center: hit.lngLat, zoom: hit.zoom, duration: 900 });
           openDetail({ type: hit.type, data: hit.data, focusLngLat: hit.lngLat, focusZoom: hit.zoom });
         });
       });
@@ -1616,12 +1654,16 @@
       radio.addEventListener("change", () => {
         if (!radio.checked) return;
         state.basemap = radio.value;
+        if (canvasEngine) {
+          canvasEngine.setBasemap(state.basemap);
+          return;
+        }
         ["parchment", "physical", "ivory"].forEach((id) => {
-          if (map.getLayer(`base-${id}`)) {
+          if (map && map.getLayer(`base-${id}`)) {
             map.setLayoutProperty(`base-${id}`, "visibility", id === state.basemap ? "visible" : "none");
           }
         });
-        if (map.getLayer("parchment-tint")) {
+        if (map && map.getLayer("parchment-tint")) {
           const tintOpacity = state.basemap === "parchment" ? 0.25 : state.basemap === "physical" ? 0.14 : 0.16;
           map.setPaintProperty("parchment-tint", "fill-opacity", tintOpacity);
         }
@@ -1631,7 +1673,11 @@
     // Modern borders overlay
     document.getElementById("toggleModernBorders").addEventListener("change", (e) => {
       state.showModernBorders = e.target.checked;
-      if (map.getLayer("ref-modern-borders")) {
+      if (canvasEngine) {
+        canvasEngine.setModernBorders(state.showModernBorders);
+        return;
+      }
+      if (map && map.getLayer("ref-modern-borders")) {
         map.setLayoutProperty("ref-modern-borders", "visibility", state.showModernBorders ? "visible" : "none");
       }
     });
@@ -1661,11 +1707,10 @@
 
     document.getElementById("btnZoomToFeature").addEventListener("click", () => {
       if (state.selectedFeature && state.selectedFeature.focusLngLat) {
-        map.flyTo({
+        flyCamera({
           center: state.selectedFeature.focusLngLat,
-          zoom: Math.max(map.getZoom(), state.selectedFeature.focusZoom || 5.0),
-          duration: 850,
-          essential: true
+          zoom: Math.max(getCurrentZoom(), state.selectedFeature.focusZoom || 5.0),
+          duration: 850
         });
         flashPulse(state.selectedFeature.focusLngLat);
       }
@@ -1713,25 +1758,39 @@
   renderCorrectionsModal();
   syncTimelineUI();
 
-  map.on("load", async () => {
-    try {
-      await Promise.race([
-        document.fonts ? document.fonts.ready : Promise.resolve(),
-        new Promise((resolve) => setTimeout(resolve, 1400))
-      ]);
-    } catch (_) {
-      // Fallback safely to Georgia serif
+  if (canvasEngine) {
+    fitOverview(false);
+    updateGeoJSONSources();
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => canvasEngine.redraw()).catch(() => {});
     }
-    try {
-      registerSiteIcons(map);
-      registerAllLabelSprites(map);
-      addAtlasLayers();
-      fitOverview(false);
-    } catch (err) {
-      showFatalNotice(
-        "Map layer rendering failed",
-        "An unexpected error occurred while drawing the historical layers: " + (err && err.message ? err.message : String(err))
-      );
-    }
-  });
+  } else if (map) {
+    map.on("load", async () => {
+      try {
+        await Promise.race([
+          document.fonts ? document.fonts.ready : Promise.resolve(),
+          new Promise((resolve) => setTimeout(resolve, 1400))
+        ]);
+      } catch (_) {
+        // Fallback safely to Georgia serif
+      }
+      try {
+        registerSiteIcons(map);
+        registerAllLabelSprites(map);
+        addAtlasLayers();
+        fitOverview(false);
+      } catch (err) {
+        // If WebGL rendering fails at load time, still fall back smoothly to 2D Canvas
+        if (bootCanvasFallback()) {
+          fitOverview(false);
+          updateGeoJSONSources();
+        } else {
+          showFatalNotice(
+            "Map layer rendering failed",
+            "An unexpected error occurred while drawing the historical layers: " + (err && err.message ? err.message : String(err))
+          );
+        }
+      }
+    });
+  }
 })();
